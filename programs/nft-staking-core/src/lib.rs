@@ -5,7 +5,7 @@ mod instructions;
 mod errors;
 use instructions::*;
 
-declare_id!("7ttb8iGyVKsqEG8kGJFuMv6UUBzZkFPdFrU8KctXkfed");
+declare_id!("7WqvEjCu3stqKKo5ucqGRqUcovPqY8H8s7R5iU3BrpSH");
 
 #[program]
 pub mod nft_staking_core {

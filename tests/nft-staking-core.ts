@@ -7,34 +7,46 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, TOKEN_PROGR
 import assert from "assert";
 
 const POINTS_PER_STAKED_NFT_PER_DAY = 10_000_000;
-const FREEZE_PERIOD_IN_DAYS = 0; // Set to 0 for automated testing (clock advance limitation)
+const FREEZE_PERIOD_IN_DAYS = 0; // Note: Set to 0 for automated tests due to Clock::unix_timestamp limitation
 
-// Helper function to advance time on test validator
-// Sends a few transactions and waits for confirmation to advance Clock
-async function timeTravel(connection: anchor.web3.Connection, seconds: number, payer: anchor.web3.Keypair) {
-  console.log(`    Advancing time (${seconds}s / ${seconds/86400} days)...`);
-  
-  // Send 5-10 dummy transactions to advance enough slots for time to progress
-  const NUM_TXS = 10;
-  for (let i = 0; i < NUM_TXS; i++) {
-    try {
-      const dummyKeypair = anchor.web3.Keypair.generate();
-      const tx = new anchor.web3.Transaction().add(
-        anchor.web3.SystemProgram.transfer({
-          fromPubkey: payer.publicKey,
-          toPubkey: dummyKeypair.publicKey,
-          lamports: 100,
-        })
-      );
-      await connection.sendTransaction(tx, [payer], { skipPreflight: true });
-    } catch (e) {
-      // Ignore
-    }
+// Track the last timestamp we traveled to
+let lastTimestamp = 0;
+
+/**
+ * Helper function to advance time with surfnet_timeTravel RPC method
+ * @param connection - Anchor connection to Surfpool
+ * @param seconds - Number of seconds to advance
+ */
+async function advanceTime(connection: anchor.web3.Connection, seconds: number): Promise<void> {
+  // If this is the first call or we haven't traveled yet, use current time
+  if (lastTimestamp === 0) {
+    lastTimestamp = Date.now();
   }
   
-  // Wait for confirmations to process
-  await new Promise(resolve => setTimeout(resolve, 2000));
-  console.log(`    Time advancement complete`);
+  // Advance from the last known timestamp
+  const newTimeMs = lastTimestamp + (seconds * 1000);
+  
+  const rpcResponse = await fetch(connection.rpcEndpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "surfnet_timeTravel",
+      params: [{ absoluteTimestamp: newTimeMs }],
+    }),
+  });
+
+  const result = await rpcResponse.json() as { error?: any; result?: any };
+  if (result.error) {
+    throw new Error(`Time travel failed: ${JSON.stringify(result.error)}`);
+  }
+  
+  // Update last timestamp
+  lastTimestamp = newTimeMs;
+  
+  console.log(`    ⏰ Advanced ${seconds / 86400} days (${seconds}s) to timestamp ${newTimeMs}`);
+  await new Promise((resolve) => setTimeout(resolve, 500));
 }
 
 describe("nft-staking-core", () => {
@@ -127,9 +139,6 @@ describe("nft-staking-core", () => {
   });
 
   it("Unstake an NFT - decrements collection counter", async () => {
-    // Note: With freeze_period=0, can unstake immediately (no time advance needed)
-    // For production use with freeze_period=7, proper clock advance is required
-    
     const userRewardsAta = getAssociatedTokenAddressSync(rewardsMint, provider.wallet.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
 
     const tx = await program.methods.unstake()
@@ -152,7 +161,6 @@ describe("nft-staking-core", () => {
     
     const balance = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount;
     console.log(`  → Rewards minted: ${balance || 0}`);
-    // With freeze_period=0 and immediate unstake, rewards are 0 days * points = 0
     assert.ok(balance !== null && balance !== undefined, "Rewards account should exist");
   });
 
