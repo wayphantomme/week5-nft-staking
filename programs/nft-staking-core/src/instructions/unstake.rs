@@ -4,7 +4,7 @@ use mpl_core::{
     ID as MPL_CORE_ID,
     accounts::{BaseAssetV1, BaseCollectionV1}, 
     fetch_plugin, 
-    instructions::UpdatePluginV1CpiBuilder,
+    instructions::{UpdatePluginV1CpiBuilder, UpdateCollectionPluginV1CpiBuilder},
     types::{Attribute, Attributes, FreezeDelegate, Plugin, PluginType, UpdateAuthority}
 };
 use crate::state::Config;
@@ -25,7 +25,6 @@ pub struct Unstake<'info> {
     )]
     pub update_authority: UncheckedAccount<'info>,
     #[account(
-        mut,
         seeds = [b"config", collection.key().as_ref()],
         bump = config.config_bump
     )]
@@ -177,8 +176,43 @@ impl<'info> Unstake<'info> {
         let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, config_signer_seeds);
         mint_to_checked(cpi_ctx, amount, self.rewards_mint.decimals)?;
         
-        // Decrement total_staked counter in config
-        self.config.total_staked = self.config.total_staked.saturating_sub(1);
+        // Decrement total_staked counter on collection attributes
+        self.decrement_collection_total_staked(&collection_key, signer_seeds)?;
+        
+        Ok(())
+    }
+
+    fn decrement_collection_total_staked(&self, collection_key: &Pubkey, signer_seeds: &[&[u8]]) -> Result<()> {
+        // Fetch existing collection attributes
+        let (_, fetched_attributes, _) = fetch_plugin::<BaseCollectionV1, Attributes>(
+            &self.collection.to_account_info(), 
+            PluginType::Attributes
+        )?;
+        
+        let mut attribute_list: Vec<Attribute> = Vec::new();
+        
+        for attribute in &fetched_attributes.attribute_list {
+            if attribute.key == "total_staked" {
+                let current_value: u64 = attribute.value.parse().unwrap_or(0);
+                let new_value = current_value.saturating_sub(1);
+                attribute_list.push(Attribute {
+                    key: "total_staked".to_string(),
+                    value: new_value.to_string(),
+                });
+                msg!("Decrementing total_staked: {} -> {}", current_value, new_value);
+            } else {
+                attribute_list.push(attribute.clone());
+            }
+        }
+        
+        msg!("CPI: UpdateCollectionPlugin Attributes on Collection");
+        UpdateCollectionPluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
+            .collection(&self.collection.to_account_info())
+            .payer(&self.user.to_account_info())
+            .authority(Some(&self.update_authority.to_account_info()))
+            .system_program(&self.system_program.to_account_info())
+            .plugin(Plugin::Attributes(Attributes { attribute_list }))
+            .invoke_signed(&[signer_seeds])?;
         
         Ok(())
     }

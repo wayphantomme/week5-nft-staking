@@ -3,7 +3,7 @@ use mpl_core::{
     ID as MPL_CORE_ID,
     accounts::{BaseAssetV1, BaseCollectionV1}, 
     fetch_plugin, 
-    instructions::{AddPluginV1CpiBuilder, UpdatePluginV1CpiBuilder}, 
+    instructions::{AddPluginV1CpiBuilder, UpdatePluginV1CpiBuilder, AddCollectionPluginV1CpiBuilder, UpdateCollectionPluginV1CpiBuilder}, 
     types::{Attribute, Attributes, FreezeDelegate, Plugin, PluginAuthority, PluginType, UpdateAuthority}
 };
 use crate::state::Config;
@@ -21,7 +21,6 @@ pub struct Stake<'info> {
     )]
     pub update_authority: UncheckedAccount<'info>,
     #[account(
-        mut,
         seeds = [b"config", collection.key().as_ref()],
         bump = config.config_bump
     )]
@@ -164,10 +163,73 @@ impl<'info> Stake<'info> {
             }
         }
 
-        // Increment total_staked counter in config
-        self.config.total_staked = self.config.total_staked.checked_add(1)
-            .ok_or(StakingError::Overflow)?;
+        // Increment total_staked counter on collection attributes
+        self.increment_collection_total_staked(&collection_key, signer_seeds)?;
 
+        Ok(())
+    }
+
+    fn increment_collection_total_staked(&self, collection_key: &Pubkey, signer_seeds: &[&[u8]]) -> Result<()> {
+        // Try to fetch existing collection attributes
+        match fetch_plugin::<BaseCollectionV1, Attributes>(&self.collection.to_account_info(), PluginType::Attributes) {
+            Err(_) => {
+                // Collection doesn't have attributes yet - add plugin with total_staked = 1
+                msg!("CPI: AddCollectionPlugin Attributes on Collection (total_staked = 1)");
+                AddCollectionPluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
+                    .collection(&self.collection.to_account_info())
+                    .payer(&self.user.to_account_info())
+                    .authority(Some(&self.update_authority.to_account_info()))
+                    .system_program(&self.system_program.to_account_info())
+                    .plugin(Plugin::Attributes(Attributes {
+                        attribute_list: vec![
+                            Attribute {
+                                key: "total_staked".to_string(),
+                                value: "1".to_string(),
+                            }
+                        ]
+                    }))
+                    .init_authority(PluginAuthority::UpdateAuthority)
+                    .invoke_signed(&[signer_seeds])?;
+            }
+            Ok((_, fetched_attributes, _)) => {
+                // Collection has attributes - find and increment total_staked
+                let mut attribute_list: Vec<Attribute> = Vec::new();
+                let mut found_total_staked = false;
+                
+                for attribute in &fetched_attributes.attribute_list {
+                    if attribute.key == "total_staked" {
+                        let current_value: u64 = attribute.value.parse().unwrap_or(0);
+                        let new_value = current_value.checked_add(1).ok_or(StakingError::Overflow)?;
+                        attribute_list.push(Attribute {
+                            key: "total_staked".to_string(),
+                            value: new_value.to_string(),
+                        });
+                        found_total_staked = true;
+                        msg!("Incrementing total_staked: {} -> {}", current_value, new_value);
+                    } else {
+                        attribute_list.push(attribute.clone());
+                    }
+                }
+                
+                // If total_staked wasn't found, add it with value 1
+                if !found_total_staked {
+                    attribute_list.push(Attribute {
+                        key: "total_staked".to_string(),
+                        value: "1".to_string(),
+                    });
+                }
+                
+                msg!("CPI: UpdateCollectionPlugin Attributes on Collection");
+                UpdateCollectionPluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
+                    .collection(&self.collection.to_account_info())
+                    .payer(&self.user.to_account_info())
+                    .authority(Some(&self.update_authority.to_account_info()))
+                    .system_program(&self.system_program.to_account_info())
+                    .plugin(Plugin::Attributes(Attributes { attribute_list }))
+                    .invoke_signed(&[signer_seeds])?;
+            }
+        }
+        
         Ok(())
     }
 }

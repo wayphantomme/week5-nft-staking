@@ -4,14 +4,13 @@ use mpl_core::{
     ID as MPL_CORE_ID,
     accounts::{BaseAssetV1, BaseCollectionV1}, 
     fetch_plugin,
-    instructions::{BurnV1CpiBuilder, RemovePluginV1CpiBuilder, UpdatePluginV1CpiBuilder},
-    types::{Attributes, FreezeDelegate, Plugin, PluginType, UpdateAuthority}
+    instructions::{BurnV1CpiBuilder, UpdatePluginV1CpiBuilder, AddPluginV1CpiBuilder, UpdateCollectionPluginV1CpiBuilder},
+    types::{Attribute, Attributes, BurnDelegate, FreezeDelegate, Plugin, PluginAuthority, PluginType, UpdateAuthority}
 };
 use crate::state::Config;
 use crate::errors::StakingError;
 
 const SECONDS_PER_DAY: i64 = 86400;
-const BURN_BONUS_MULTIPLIER: u64 = 10;
 
 
 #[derive(Accounts)]
@@ -25,7 +24,6 @@ pub struct BurnStakedNft<'info> {
     )]
     pub update_authority: UncheckedAccount<'info>,
     #[account(
-        mut,
         seeds = [b"config", collection.key().as_ref()],
         bump = config.config_bump
     )]
@@ -123,13 +121,9 @@ impl<'info> BurnStakedNft<'info> {
             require!(staked_time_days > 0, StakingError::FreezePeriodNotElapsed);
         }
 
-        // Calculate burn bonus rewards (10x the normal rewards)
-        let base_amount = (staked_time_days as u64)
+        // Calculate rewards (normal formula: days * points_per_stake)
+        let amount = (staked_time_days as u64)
             .checked_mul(self.config.points_per_stake as u64)
-            .ok_or(StakingError::Overflow)?;
-        
-        let burn_bonus_amount = base_amount
-            .checked_mul(BURN_BONUS_MULTIPLIER)
             .ok_or(StakingError::Overflow)?;
 
         // Prepare signer seeds for config PDA
@@ -140,7 +134,7 @@ impl<'info> BurnStakedNft<'info> {
         ];
         let config_signer_seeds = &[&config_seeds[..]];
         
-        // Mint burn bonus rewards to user's ATA
+        // Mint rewards to user's ATA
         let cpi_program = self.token_program.to_account_info();
         let cpi_accounts = MintToChecked {
             mint: self.rewards_mint.to_account_info(),
@@ -148,9 +142,9 @@ impl<'info> BurnStakedNft<'info> {
             authority: self.config.to_account_info(),
         };
         let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, config_signer_seeds);
-        mint_to_checked(cpi_ctx, burn_bonus_amount, self.rewards_mint.decimals)?;
+        mint_to_checked(cpi_ctx, amount, self.rewards_mint.decimals)?;
 
-        // Unfreeze the NFT
+        // Unfreeze the NFT before burning
         UpdatePluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
             .asset(&self.nft.to_account_info())
             .collection(Some(&self.collection.to_account_info()))
@@ -160,7 +154,9 @@ impl<'info> BurnStakedNft<'info> {
             .plugin(Plugin::FreezeDelegate(FreezeDelegate { frozen: false }))
             .invoke_signed(&[signer_seeds])?;
 
-        // Burn the NFT - user is the owner so they can burn
+        // Burn the NFT using owner authority (user)
+        // After unfreezing, the owner can burn their own asset
+        msg!("CPI: Burn NFT via owner");
         BurnV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
             .asset(&self.nft.to_account_info())
             .collection(Some(&self.collection.to_account_info()))
@@ -169,9 +165,43 @@ impl<'info> BurnStakedNft<'info> {
             .system_program(Some(&self.system_program.to_account_info()))
             .invoke()?;
         
-        // Decrement collection total_staked counter since NFT is burned
-        // Decrement total_staked counter in config
-        self.config.total_staked = self.config.total_staked.saturating_sub(1);
+        // Decrement total_staked counter on collection attributes
+        self.decrement_collection_total_staked(&collection_key, signer_seeds)?;
+        
+        Ok(())
+    }
+
+    fn decrement_collection_total_staked(&self, collection_key: &Pubkey, signer_seeds: &[&[u8]]) -> Result<()> {
+        // Fetch existing collection attributes
+        let (_, fetched_attributes, _) = fetch_plugin::<BaseCollectionV1, Attributes>(
+            &self.collection.to_account_info(), 
+            PluginType::Attributes
+        )?;
+        
+        let mut attribute_list: Vec<Attribute> = Vec::new();
+        
+        for attribute in &fetched_attributes.attribute_list {
+            if attribute.key == "total_staked" {
+                let current_value: u64 = attribute.value.parse().unwrap_or(0);
+                let new_value = current_value.saturating_sub(1);
+                attribute_list.push(Attribute {
+                    key: "total_staked".to_string(),
+                    value: new_value.to_string(),
+                });
+                msg!("Decrementing total_staked: {} -> {}", current_value, new_value);
+            } else {
+                attribute_list.push(attribute.clone());
+            }
+        }
+        
+        msg!("CPI: UpdateCollectionPlugin Attributes on Collection");
+        UpdateCollectionPluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
+            .collection(&self.collection.to_account_info())
+            .payer(&self.user.to_account_info())
+            .authority(Some(&self.update_authority.to_account_info()))
+            .system_program(&self.system_program.to_account_info())
+            .plugin(Plugin::Attributes(Attributes { attribute_list }))
+            .invoke_signed(&[signer_seeds])?;
         
         Ok(())
     }

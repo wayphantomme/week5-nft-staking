@@ -7,5 +7,4 @@ pub struct Config {
     pub freeze_period: u8,       // Minimum required time in days for an NFT to be unstaked
     pub rewards_bump: u8,        // bump seed for the rewards mint PDA
     pub config_bump: u8,         // bump seed for the config account PDA
-    pub total_staked: u64,       // Total number of NFTs currently staked
 }
