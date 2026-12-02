@@ -2,8 +2,10 @@ import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import { NftStakingCore } from "../target/types/nft_staking_core";
 import { SystemProgram } from "@solana/web3.js";
-import { MPL_CORE_PROGRAM_ID } from "@metaplex-foundation/mpl-core";
+import { MPL_CORE_PROGRAM_ID, fetchAsset, fetchCollection } from "@metaplex-foundation/mpl-core";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { createUmi } from "@metaplex-foundation/umi-bundle-defaults";
+import { publicKey } from "@metaplex-foundation/umi";
 import assert from "assert";
 
 const POINTS_PER_STAKED_NFT_PER_DAY = 10_000_000;
@@ -61,6 +63,17 @@ async function advanceTime(connection: anchor.web3.Connection, seconds: number):
   
   // Get fresh blockhash to ensure it's valid
   await connection.getLatestBlockhash("confirmed");
+}
+
+/**
+ * Helper to read collection total_staked attribute from chain
+ */
+async function getCollectionTotalStaked(connection: anchor.web3.Connection, collectionAddr: anchor.web3.PublicKey): Promise<number> {
+  const umi = createUmi(connection.rpcEndpoint);
+  const collection = await fetchCollection(umi, publicKey(collectionAddr.toBase58()));
+  
+  const attr = collection.attributes?.attributeList.find(a => a.key === "total_staked");
+  return attr ? parseInt(attr.value) : 0;
 }
 
 describe("nft-staking-core", () => {
@@ -154,6 +167,24 @@ describe("nft-staking-core", () => {
     .rpc();
     console.log("✓ Staked NFT (collection total_staked incremented)");
     console.log(`  TX: ${tx}`);
+    
+    // Assert collection total_staked = 1
+    const totalStaked = await getCollectionTotalStaked(provider.connection, collectionKeypair.publicKey);
+    console.log(`  → Collection total_staked: ${totalStaked}`);
+    assert.strictEqual(totalStaked, 1, "Collection total_staked should be 1");
+    
+    // Assert asset has staked attribute and plugins
+    const umi = createUmi(provider.connection.rpcEndpoint);
+    const asset = await fetchAsset(umi, publicKey(nftKeypair.publicKey.toBase58()));
+    const stakedAttr = asset.attributes?.attributeList.find(a => a.key === "staked");
+    assert.strictEqual(stakedAttr?.value, "true", "Asset should have staked=true");
+    
+    const freezePlugin = asset.freezeDelegate;
+    assert.ok(freezePlugin, "Asset should have FreezeDelegate");
+    assert.strictEqual(freezePlugin.frozen, true, "FreezeDelegate should be frozen");
+    
+    const burnPlugin = asset.burnDelegate;
+    assert.ok(burnPlugin, "Asset should have BurnDelegate");
   });
 
   it("Unstake an NFT - decrements collection counter", async () => {
@@ -185,6 +216,11 @@ describe("nft-staking-core", () => {
     console.log(`  → Rewards minted: ${balance} (expected: ${expectedRewards})`);
     assert.ok(balance && balance > 0, "Rewards should be > 0");
     assert.strictEqual(balance, expectedRewards, "Rewards should equal 8 days * points_per_stake");
+    
+    // Assert collection total_staked = 0
+    const totalStaked = await getCollectionTotalStaked(provider.connection, collectionKeypair.publicKey);
+    console.log(`  → Collection total_staked: ${totalStaked}`);
+    assert.strictEqual(totalStaked, 0, "Collection total_staked should be 0 after unstake");
   });
 
   it("Mint and stake second NFT for claim_rewards test", async () => {
@@ -214,9 +250,19 @@ describe("nft-staking-core", () => {
     .rpc();
     console.log("✓ Minted and staked NFT2 (collection total_staked incremented)");
     console.log(`  Stake TX: ${stakeTx}`);
+    
+    // Assert collection total_staked = 1
+    const totalStaked = await getCollectionTotalStaked(provider.connection, collectionKeypair.publicKey);
+    console.log(`  → Collection total_staked: ${totalStaked}`);
+    assert.strictEqual(totalStaked, 1, "Collection total_staked should be 1");
   });
 
   it("Claim rewards without unstaking - NFT stays staked and frozen", async () => {
+    // Get staked_at before claim
+    const umi = createUmi(provider.connection.rpcEndpoint);
+    const assetBefore = await fetchAsset(umi, publicKey(nft2Keypair.publicKey.toBase58()));
+    const stakedAtBefore = assetBefore.attributes?.attributeList.find(a => a.key === "staked_at")?.value;
+    
     // Jump 8 days forward
     await advanceTime(provider.connection, 8 * 24 * 60 * 60);
     
@@ -248,6 +294,24 @@ describe("nft-staking-core", () => {
     console.log(`  → Rewards claimed: ${claimed} (expected: ${expectedRewards})`);
     assert.ok(claimed > 0, "Claimed rewards should be > 0");
     assert.strictEqual(claimed, expectedRewards, "Claimed should equal 8 days * points_per_stake");
+    
+    // Assert NFT stays staked and frozen
+    const assetAfter = await fetchAsset(umi, publicKey(nft2Keypair.publicKey.toBase58()));
+    const stakedAfter = assetAfter.attributes?.attributeList.find(a => a.key === "staked")?.value;
+    const stakedAtAfter = assetAfter.attributes?.attributeList.find(a => a.key === "staked_at")?.value;
+    
+    assert.strictEqual(stakedAfter, "true", "Asset should still be staked after claim");
+    assert.strictEqual(assetAfter.freezeDelegate?.frozen, true, "Asset should still be frozen after claim");
+    
+    // CRITICAL: staked_at must be reset to prevent double claiming
+    assert.ok(stakedAtAfter, "staked_at should exist after claim");
+    assert.notStrictEqual(stakedAtAfter, stakedAtBefore, "staked_at must be reset to prevent double claiming");
+    console.log(`  → staked_at reset: ${stakedAtBefore} → ${stakedAtAfter} (prevents double claim)`);
+    
+    // Assert collection total_staked = 1 (NFT2 still staked)
+    const totalStaked = await getCollectionTotalStaked(provider.connection, collectionKeypair.publicKey);
+    console.log(`  → Collection total_staked: ${totalStaked}`);
+    assert.strictEqual(totalStaked, 1, "Collection total_staked should still be 1");
   });
 
   it("Mint and stake third NFT for burn test", async () => {
@@ -277,6 +341,11 @@ describe("nft-staking-core", () => {
     .rpc();
     console.log("✓ Minted and staked NFT3 (collection total_staked incremented)");
     console.log(`  Stake TX: ${stakeTx}`);
+    
+    // Assert collection total_staked = 2 (NFT2 + NFT3)
+    const totalStaked = await getCollectionTotalStaked(provider.connection, collectionKeypair.publicKey);
+    console.log(`  → Collection total_staked: ${totalStaked}`);
+    assert.strictEqual(totalStaked, 2, "Collection total_staked should be 2");
   });
 
   it("Burn staked NFT - NFT destroyed, counter decremented", async () => {
@@ -311,10 +380,15 @@ describe("nft-staking-core", () => {
     assert.ok(burnRewards > 0, "Burn rewards should be > 0");
     assert.strictEqual(burnRewards, expectedRewards, "Burn should equal 8 days * points_per_stake");
     
-    // Verify NFT is burned (account data should be minimal)
+    // Verify NFT is burned (Metaplex Core leaves a 1-byte stub with discriminator 0x01)
     const accountInfo = await provider.connection.getAccountInfo(nft3Keypair.publicKey);
-    assert.ok(accountInfo, "Account should exist");
-    assert.ok(accountInfo.data.length <= 1, "NFT data should be minimal after burn");
-    console.log("  → Verified: NFT burned (data cleared)");
+    assert.ok(accountInfo, "Account should exist as stub");
+    assert.ok(accountInfo.data.length <= 1, "NFT data should be minimal after burn (Core burn stub)");
+    console.log(`  → Verified: NFT burned (data cleared, ${accountInfo.data.length} bytes)`);
+    
+    // Assert collection total_staked = 1 (only NFT2 remains staked)
+    const totalStaked = await getCollectionTotalStaked(provider.connection, collectionKeypair.publicKey);
+    console.log(`  → Collection total_staked: ${totalStaked}`);
+    assert.strictEqual(totalStaked, 1, "Collection total_staked should be 1 after burn");
   });
 });

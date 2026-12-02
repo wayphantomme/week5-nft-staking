@@ -135,6 +135,42 @@ impl<'info> ClaimRewards<'info> {
         let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, config_signer_seeds);
         mint_to_checked(cpi_ctx, amount, self.rewards_mint.decimals)?;
         
+        // CRITICAL: Reset staked_at to current time to prevent double claiming
+        // Keep staked="true" and frozen, but update the timestamp
+        use mpl_core::{
+            instructions::UpdatePluginV1CpiBuilder,
+            types::{Attribute, Plugin},
+        };
+        
+        let new_attributes = Attributes {
+            attribute_list: vec![
+                Attribute {
+                    key: "staked".to_string(),
+                    value: "true".to_string(),
+                },
+                Attribute {
+                    key: "staked_at".to_string(),
+                    value: current_timestamp.to_string(),
+                },
+            ],
+        };
+        
+        let update_authority_key = self.update_authority.key();
+        let signer_seeds = &[
+            b"update_authority",
+            collection_key.as_ref(),
+            &[_bumps.update_authority],
+        ];
+        
+        UpdatePluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
+            .asset(&self.nft.to_account_info())
+            .collection(Some(&self.collection.to_account_info()))
+            .payer(&self.user.to_account_info())
+            .authority(Some(&self.update_authority.to_account_info()))
+            .system_program(&self.system_program.to_account_info())
+            .plugin(Plugin::Attributes(new_attributes))
+            .invoke_signed(&[signer_seeds])?;
+        
         Ok(())
     }
 }
