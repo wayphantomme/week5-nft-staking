@@ -144,7 +144,8 @@ impl<'info> BurnStakedNft<'info> {
         let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, config_signer_seeds);
         mint_to_checked(cpi_ctx, amount, self.rewards_mint.decimals)?;
 
-        // Unfreeze the NFT before burning
+        // Unfreeze the NFT before burning (FreezeDelegate rejects burn when frozen)
+        msg!("CPI: Unfreeze NFT (set FreezeDelegate frozen=false)");
         UpdatePluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
             .asset(&self.nft.to_account_info())
             .collection(Some(&self.collection.to_account_info()))
@@ -154,16 +155,16 @@ impl<'info> BurnStakedNft<'info> {
             .plugin(Plugin::FreezeDelegate(FreezeDelegate { frozen: false }))
             .invoke_signed(&[signer_seeds])?;
 
-        // Burn the NFT using owner authority (user)
-        // After unfreezing, the owner can burn their own asset
-        msg!("CPI: Burn NFT via owner");
+        // Burn the NFT via BurnDelegate using UpdateAuthority PDA
+        // BurnDelegate was added at stake time with init_authority = UpdateAuthority
+        msg!("CPI: Burn NFT via BurnDelegate (UpdateAuthority PDA)");
         BurnV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
             .asset(&self.nft.to_account_info())
             .collection(Some(&self.collection.to_account_info()))
             .payer(&self.user.to_account_info())
-            .authority(Some(&self.user.to_account_info()))
+            .authority(Some(&self.update_authority.to_account_info()))
             .system_program(Some(&self.system_program.to_account_info()))
-            .invoke()?;
+            .invoke_signed(&[signer_seeds])?;
         
         // Decrement total_staked counter on collection attributes
         self.decrement_collection_total_staked(&collection_key, signer_seeds)?;

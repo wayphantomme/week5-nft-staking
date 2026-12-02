@@ -7,24 +7,24 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, TOKEN_PROGR
 import assert from "assert";
 
 const POINTS_PER_STAKED_NFT_PER_DAY = 10_000_000;
-const FREEZE_PERIOD_IN_DAYS = 0; // Note: Set to 0 for automated tests due to Clock::unix_timestamp limitation
-
-// Track the last timestamp we traveled to
-let lastTimestamp = 0;
+const FREEZE_PERIOD_IN_DAYS = 7;
 
 /**
  * Helper function to advance time with surfnet_timeTravel RPC method
- * @param connection - Anchor connection to Surfpool
- * @param seconds - Number of seconds to advance
+ * Reads Surfpool's current clock before jumping
  */
 async function advanceTime(connection: anchor.web3.Connection, seconds: number): Promise<void> {
-  // If this is the first call or we haven't traveled yet, use current time
-  if (lastTimestamp === 0) {
-    lastTimestamp = Date.now();
+  // Get current slot and its blockTime from Surfpool
+  const currentSlot = await connection.getSlot("confirmed");
+  const currentBlockTime = await connection.getBlockTime(currentSlot);
+  
+  if (!currentBlockTime) {
+    throw new Error("Could not get current block time from Surfpool");
   }
   
-  // Advance from the last known timestamp
-  const newTimeMs = lastTimestamp + (seconds * 1000);
+  // Convert to milliseconds and advance
+  const currentTimeMs = currentBlockTime * 1000;
+  const newTimeMs = currentTimeMs + (seconds * 1000);
   
   const rpcResponse = await fetch(connection.rpcEndpoint, {
     method: "POST",
@@ -42,10 +42,7 @@ async function advanceTime(connection: anchor.web3.Connection, seconds: number):
     throw new Error(`Time travel failed: ${JSON.stringify(result.error)}`);
   }
   
-  // Update last timestamp
-  lastTimestamp = newTimeMs;
-  
-  console.log(`    ⏰ Advanced ${seconds / 86400} days (${seconds}s) to timestamp ${newTimeMs}`);
+  console.log(`    ⏰ Jumped ${seconds / 86400} days (${seconds}s): ${currentTimeMs} → ${newTimeMs}`);
   await new Promise((resolve) => setTimeout(resolve, 500));
 }
 
@@ -139,6 +136,9 @@ describe("nft-staking-core", () => {
   });
 
   it("Unstake an NFT - decrements collection counter", async () => {
+    // Jump 8 days forward
+    await advanceTime(provider.connection, 8 * 24 * 60 * 60);
+    
     const userRewardsAta = getAssociatedTokenAddressSync(rewardsMint, provider.wallet.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
 
     const tx = await program.methods.unstake()
@@ -160,8 +160,10 @@ describe("nft-staking-core", () => {
     console.log(`  TX: ${tx}`);
     
     const balance = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount;
-    console.log(`  → Rewards minted: ${balance || 0}`);
-    assert.ok(balance !== null && balance !== undefined, "Rewards account should exist");
+    const expectedRewards = 8 * (POINTS_PER_STAKED_NFT_PER_DAY / 1_000_000);
+    console.log(`  → Rewards minted: ${balance} (expected: ${expectedRewards})`);
+    assert.ok(balance && balance > 0, "Rewards should be > 0");
+    assert.strictEqual(balance, expectedRewards, "Rewards should equal 8 days * points_per_stake");
   });
 
   it("Mint and stake second NFT for claim_rewards test", async () => {
@@ -194,6 +196,9 @@ describe("nft-staking-core", () => {
   });
 
   it("Claim rewards without unstaking - NFT stays staked and frozen", async () => {
+    // Jump 8 days forward
+    await advanceTime(provider.connection, 8 * 24 * 60 * 60);
+    
     const userRewardsAta = getAssociatedTokenAddressSync(rewardsMint, provider.wallet.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
     
     const balanceBefore = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount || 0;
@@ -218,8 +223,10 @@ describe("nft-staking-core", () => {
     
     const balanceAfter = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount || 0;
     const claimed = balanceAfter - balanceBefore;
-    console.log(`  → Rewards claimed: ${claimed}`);
-    assert.ok(claimed !== null && claimed !== undefined, "Claim should complete");
+    const expectedRewards = 8 * (POINTS_PER_STAKED_NFT_PER_DAY / 1_000_000);
+    console.log(`  → Rewards claimed: ${claimed} (expected: ${expectedRewards})`);
+    assert.ok(claimed > 0, "Claimed rewards should be > 0");
+    assert.strictEqual(claimed, expectedRewards, "Claimed should equal 8 days * points_per_stake");
   });
 
   it("Mint and stake third NFT for burn test", async () => {
@@ -252,6 +259,9 @@ describe("nft-staking-core", () => {
   });
 
   it("Burn staked NFT - NFT destroyed, counter decremented", async () => {
+    // Jump 8 days forward
+    await advanceTime(provider.connection, 8 * 24 * 60 * 60);
+    
     const userRewardsAta = getAssociatedTokenAddressSync(rewardsMint, provider.wallet.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
     const balanceBefore = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount || 0;
 
@@ -275,8 +285,10 @@ describe("nft-staking-core", () => {
     
     const balanceAfter = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount || 0;
     const burnRewards = balanceAfter - balanceBefore;
-    console.log(`  → Burn rewards: ${burnRewards}`);
-    assert.ok(burnRewards !== null && burnRewards !== undefined, "Burn should complete");
+    const expectedRewards = 8 * (POINTS_PER_STAKED_NFT_PER_DAY / 1_000_000);
+    console.log(`  → Burn rewards: ${burnRewards} (expected: ${expectedRewards})`);
+    assert.ok(burnRewards > 0, "Burn rewards should be > 0");
+    assert.strictEqual(burnRewards, expectedRewards, "Burn should equal 8 days * points_per_stake");
     
     // Verify NFT is burned (account data should be minimal)
     const accountInfo = await provider.connection.getAccountInfo(nft3Keypair.publicKey);

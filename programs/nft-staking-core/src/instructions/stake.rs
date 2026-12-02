@@ -4,7 +4,7 @@ use mpl_core::{
     accounts::{BaseAssetV1, BaseCollectionV1}, 
     fetch_plugin, 
     instructions::{AddPluginV1CpiBuilder, UpdatePluginV1CpiBuilder, AddCollectionPluginV1CpiBuilder, UpdateCollectionPluginV1CpiBuilder}, 
-    types::{Attribute, Attributes, FreezeDelegate, Plugin, PluginAuthority, PluginType, UpdateAuthority}
+    types::{Attribute, Attributes, BurnDelegate, FreezeDelegate, Plugin, PluginAuthority, PluginType, UpdateAuthority}
 };
 use crate::state::Config;
 use crate::errors::StakingError;
@@ -160,6 +160,27 @@ impl<'info> Stake<'info> {
                     .system_program(&self.system_program.to_account_info())
                     .plugin(Plugin::FreezeDelegate(FreezeDelegate { frozen: true }))
                     .invoke_signed(&[signer_seeds])?;
+            }
+        }
+
+        // Add BurnDelegate plugin if not present (needed for burn_staked_nft)
+        match fetch_plugin::<BaseAssetV1, BurnDelegate>(&self.nft.to_account_info(), PluginType::BurnDelegate) {
+            Err(_) => {
+                // Add BurnDelegate with UpdateAuthority (PDA) as the delegate
+                msg!("CPI: AddPlugin BurnDelegate on NFT");
+                AddPluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
+                    .asset(&self.nft.to_account_info())
+                    .collection(Some(&self.collection.to_account_info()))
+                    .payer(&self.user.to_account_info())
+                    .authority(Some(&self.user.to_account_info()))
+                    .system_program(&self.system_program.to_account_info())
+                    .plugin(Plugin::BurnDelegate(BurnDelegate {}))
+                    .init_authority(PluginAuthority::UpdateAuthority)
+                    .invoke()?;
+                msg!("BurnDelegate added with UpdateAuthority");
+            }
+            Ok(_) => {
+                msg!("BurnDelegate already exists");
             }
         }
 
