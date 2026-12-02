@@ -9,6 +9,73 @@ use mpl_core::{
 use crate::state::Config;
 use crate::errors::StakingError;
 
+fn increment_collection_total_staked<'info>(
+    collection: &UncheckedAccount<'info>,
+    update_authority: &UncheckedAccount<'info>,
+    payer: &Signer<'info>,
+    system_program: &Program<'info, System>,
+    mpl_core_program: &UncheckedAccount<'info>,
+    signer_seeds: &[&[u8]]
+) -> Result<()> {
+    // Fetch current collection attributes
+    match fetch_plugin::<BaseCollectionV1, Attributes>(&collection.to_account_info(), PluginType::Attributes) {
+        Err(_) => {
+            // No attributes on collection yet, add "total_staked" = "1"
+            AddPluginV1CpiBuilder::new(&mpl_core_program.to_account_info())
+                .asset(&collection.to_account_info())
+                .payer(&payer.to_account_info())
+                .authority(Some(&update_authority.to_account_info()))
+                .system_program(&system_program.to_account_info())
+                .plugin(Plugin::Attributes(
+                    Attributes { 
+                        attribute_list: vec![
+                            Attribute { 
+                                key: "total_staked".to_string(), 
+                                value: "1".to_string() 
+                            },
+                        ] 
+                    }
+                ))
+                .init_authority(PluginAuthority::UpdateAuthority)
+                .invoke_signed(&[signer_seeds])?;
+        }
+        Ok((_, fetched_attributes, _)) => {
+            // Update existing attributes
+            let mut attribute_list: Vec<Attribute> = Vec::new();
+            let mut found_total_staked = false;
+            
+            for attribute in fetched_attributes.attribute_list {
+                if attribute.key == "total_staked" {
+                    let current_count: u64 = attribute.value.parse().unwrap_or(0);
+                    attribute_list.push(Attribute { 
+                        key: "total_staked".to_string(), 
+                        value: (current_count + 1).to_string() 
+                    });
+                    found_total_staked = true;
+                } else {
+                    attribute_list.push(attribute);
+                }
+            }
+            
+            if !found_total_staked {
+                attribute_list.push(Attribute { 
+                    key: "total_staked".to_string(), 
+                    value: "1".to_string() 
+                });
+            }
+            
+            UpdatePluginV1CpiBuilder::new(&mpl_core_program.to_account_info())
+                .asset(&collection.to_account_info())
+                .payer(&payer.to_account_info())
+                .authority(Some(&update_authority.to_account_info()))
+                .system_program(&system_program.to_account_info())
+                .plugin(Plugin::Attributes( Attributes { attribute_list }))
+                .invoke_signed(&[signer_seeds])?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Accounts)]
 pub struct Stake<'info> {
     #[account(mut)]
@@ -156,6 +223,16 @@ impl<'info> Stake<'info> {
                     .invoke_signed(&[signer_seeds])?;
             }
         }
+
+        // Increment collection total_staked counter
+        increment_collection_total_staked(
+            &self.collection,
+            &self.update_authority,
+            &self.user,
+            &self.system_program,
+            &self.mpl_core_program,
+            signer_seeds
+        )?;
 
         Ok(())
     }

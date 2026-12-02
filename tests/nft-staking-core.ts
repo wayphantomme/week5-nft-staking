@@ -111,33 +111,36 @@ describe("nft-staking-core", () => {
   });
 
   /**
-   * Helper function to advance time with surfnet_timeTravel RPC method
-   * @param params - Time travel params (absoluteEpoch, absoluteSlot, or absoluteTimestamp)
+   * Helper function to advance time by warping slots
+   * Each slot is approximately 400ms, so we calculate the number of slots to advance
    */
-  async function advanceTime(params: { absoluteEpoch?: number; absoluteSlot?: number; absoluteTimestamp?: number }): Promise<void> {
+  async function advanceTime(daysToAdvance: number): Promise<void> {
+    const currentSlot = await provider.connection.getSlot();
+    // Approximate: 86400 seconds per day, 0.4 seconds per slot = 216000 slots per day
+    const slotsPerDay = 216000;
+    const slotsToAdvance = daysToAdvance * slotsPerDay;
+    
     const rpcResponse = await fetch(provider.connection.rpcEndpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
-        method: "surfnet_timeTravel",
-        params: [params],
+        method: "warpToSlot",
+        params: [currentSlot + slotsToAdvance],
       }),
     });
 
     const result = await rpcResponse.json() as { error?: any; result?: any };
     if (result.error) {
-      throw new Error(`Time travel failed: ${JSON.stringify(result.error)}`);
+      throw new Error(`Time warp failed: ${JSON.stringify(result.error)}`);
     }
     
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await new Promise((resolve) => setTimeout(resolve, 2000));
   }
 
   it("Time travel to the future", async () => {
-    // Advance time in milliseconds
-    const currentTimestamp = Date.now();
-    await advanceTime({ absoluteTimestamp: currentTimestamp + TIME_TRAVEL_IN_DAYS * MILLISECONDS_PER_DAY });
+    await advanceTime(TIME_TRAVEL_IN_DAYS);
     console.log("\nTime traveled in days", TIME_TRAVEL_IN_DAYS)
   });
 
@@ -163,5 +166,138 @@ describe("nft-staking-core", () => {
     console.log("User rewards balance", (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount);
   });
 
+  // Additional tests for new instructions
+  const nft2Keypair = anchor.web3.Keypair.generate();
+  const nft3Keypair = anchor.web3.Keypair.generate();
+
+  it("Mint a second NFT for claim_rewards test", async () => {
+    const nftName = "Test NFT 2";
+    const nftUri = "https://example.com/nft2";
+    const tx = await program.methods.mintNft(nftName, nftUri)
+    .accountsPartial({
+      user: provider.wallet.publicKey,
+      nft: nft2Keypair.publicKey,
+      collection: collectionKeypair.publicKey,
+      updateAuthority,
+      systemProgram: SystemProgram.programId,
+      mplCoreProgram: MPL_CORE_PROGRAM_ID,
+    })
+    .signers([nft2Keypair])
+    .rpc();
+    console.log("\nYour transaction signature", tx);
+    console.log("NFT2 address", nft2Keypair.publicKey.toBase58());
+  });
+
+  it("Stake the second NFT", async () => {
+    const tx = await program.methods.stake()
+    .accountsPartial({
+      user: provider.wallet.publicKey,
+      updateAuthority,
+      config,
+      nft: nft2Keypair.publicKey,
+      collection: collectionKeypair.publicKey,
+      systemProgram: SystemProgram.programId,
+      mplCoreProgram: MPL_CORE_PROGRAM_ID,
+    })
+    .rpc();
+    console.log("\nYour transaction signature", tx);
+  });
+
+  it("Time travel again for claim_rewards", async () => {
+    await advanceTime(TIME_TRAVEL_IN_DAYS);
+    console.log("\nTime traveled in days", TIME_TRAVEL_IN_DAYS)
+  });
+
+  it("Claim rewards without unstaking", async () => {
+    const userRewardsAta = getAssociatedTokenAddressSync(rewardsMint, provider.wallet.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+    const balanceBefore = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount;
+    
+    const tx = await program.methods.claimRewards()
+    .accountsPartial({
+      user: provider.wallet.publicKey,
+      updateAuthority,
+      config,
+      rewardsMint,
+      userRewardsAta,
+      nft: nft2Keypair.publicKey,
+      collection: collectionKeypair.publicKey,
+      mplCoreProgram: MPL_CORE_PROGRAM_ID,
+      systemProgram: SystemProgram.programId,
+      tokenProgram: TOKEN_PROGRAM_ID,
+      associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+    })
+    .rpc();
+    console.log("\nYour transaction signature", tx);
+    
+    const balanceAfter = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount;
+    console.log("User rewards balance before claim:", balanceBefore);
+    console.log("User rewards balance after claim:", balanceAfter);
+    console.log("Rewards claimed:", balanceAfter - balanceBefore);
+  });
+
+  it("Mint a third NFT for burn test", async () => {
+    const nftName = "Test NFT 3";
+    const nftUri = "https://example.com/nft3";
+    const tx = await program.methods.mintNft(nftName, nftUri)
+    .accountsPartial({
+      user: provider.wallet.publicKey,
+      nft: nft3Keypair.publicKey,
+      collection: collectionKeypair.publicKey,
+      updateAuthority,
+      systemProgram: SystemProgram.programId,
+      mplCoreProgram: MPL_CORE_PROGRAM_ID,
+    })
+    .signers([nft3Keypair])
+    .rpc();
+    console.log("\nYour transaction signature", tx);
+    console.log("NFT3 address", nft3Keypair.publicKey.toBase58());
+  });
+
+  it("Stake the third NFT", async () => {
+    const tx = await program.methods.stake()
+    .accountsPartial({
+      user: provider.wallet.publicKey,
+      updateAuthority,
+      config,
+      nft: nft3Keypair.publicKey,
+      collection: collectionKeypair.publicKey,
+      systemProgram: SystemProgram.programId,
+      mplCoreProgram: MPL_CORE_PROGRAM_ID,
+    })
+    .rpc();
+    console.log("\nYour transaction signature", tx);
+  });
+
+  it("Time travel again for burn test", async () => {
+    await advanceTime(TIME_TRAVEL_IN_DAYS);
+    console.log("\nTime traveled in days", TIME_TRAVEL_IN_DAYS)
+  });
+
+  it("Burn staked NFT for bonus rewards", async () => {
+    const userRewardsAta = getAssociatedTokenAddressSync(rewardsMint, provider.wallet.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+    const balanceBefore = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount;
+    
+    const tx = await program.methods.burnStakedNft()
+    .accountsPartial({
+      user: provider.wallet.publicKey,
+      updateAuthority,
+      config,
+      rewardsMint,
+      userRewardsAta,
+      nft: nft3Keypair.publicKey,
+      collection: collectionKeypair.publicKey,
+      mplCoreProgram: MPL_CORE_PROGRAM_ID,
+      systemProgram: SystemProgram.programId,
+      tokenProgram: TOKEN_PROGRAM_ID,
+      associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+    })
+    .rpc();
+    console.log("\nYour transaction signature", tx);
+    
+    const balanceAfter = (await provider.connection.getTokenAccountBalance(userRewardsAta)).value.uiAmount;
+    console.log("User rewards balance before burn:", balanceBefore);
+    console.log("User rewards balance after burn:", balanceAfter);
+    console.log("Burn bonus rewards:", balanceAfter - balanceBefore);
+  });
 
 });

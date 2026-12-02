@@ -13,6 +13,50 @@ use crate::errors::StakingError;
 // Constant for time calculations
 const SECONDS_PER_DAY: i64 = 86400;
 
+fn decrement_collection_total_staked<'info>(
+    collection: &UncheckedAccount<'info>,
+    update_authority: &UncheckedAccount<'info>,
+    payer: &Signer<'info>,
+    system_program: &Program<'info, System>,
+    mpl_core_program: &UncheckedAccount<'info>,
+    signer_seeds: &[&[u8]]
+) -> Result<()> {
+    // Fetch current collection attributes
+    match fetch_plugin::<BaseCollectionV1, Attributes>(&collection.to_account_info(), PluginType::Attributes) {
+        Err(_) => {
+            // Should not happen - collection should have attributes if NFTs were staked
+            Ok(())
+        }
+        Ok((_, fetched_attributes, _)) => {
+            // Update existing attributes
+            let mut attribute_list: Vec<Attribute> = Vec::new();
+            
+            for attribute in fetched_attributes.attribute_list {
+                if attribute.key == "total_staked" {
+                    let current_count: u64 = attribute.value.parse().unwrap_or(0);
+                    let new_count = if current_count > 0 { current_count - 1 } else { 0 };
+                    attribute_list.push(Attribute { 
+                        key: "total_staked".to_string(), 
+                        value: new_count.to_string() 
+                    });
+                } else {
+                    attribute_list.push(attribute);
+                }
+            }
+            
+            UpdatePluginV1CpiBuilder::new(&mpl_core_program.to_account_info())
+                .asset(&collection.to_account_info())
+                .payer(&payer.to_account_info())
+                .authority(Some(&update_authority.to_account_info()))
+                .system_program(&system_program.to_account_info())
+                .plugin(Plugin::Attributes( Attributes { attribute_list }))
+                .invoke_signed(&[signer_seeds])?;
+            
+            Ok(())
+        }
+    }
+}
+
 #[derive(Accounts)]
 pub struct Unstake<'info> {
     #[account(mut)]
@@ -171,6 +215,16 @@ impl<'info> Unstake<'info> {
         };
         let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, config_signer_seeds);
         mint_to_checked(cpi_ctx, amount, self.rewards_mint.decimals)?;
+        
+        // Decrement collection total_staked counter
+        decrement_collection_total_staked(
+            &self.collection,
+            &self.update_authority,
+            &self.user,
+            &self.system_program,
+            &self.mpl_core_program,
+            signer_seeds
+        )?;
         
         Ok(())
     }
