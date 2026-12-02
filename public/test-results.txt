@@ -1,0 +1,129 @@
+[2026-12-02T00:56:10.372354246Z WARN  cargo_build_sbf] Package 'nft-staking-core' has two crate types defined: cdylib and lib. This setting precludes link-time optimizations (LTO). Use cdylib for programs to be deployed and rlib for packages to be imported by other programs as libraries.
+    Finished `release` profile [optimized] target(s) in 0.20s
+warning: This `cargo-build-sbf` was installed with the Solana CLI. Install the latest version with `cargo install cargo-build-sbf`, then either delete or rename `/home/ubuntu/.local/share/solana/install/active_release/bin/cargo-build-sbf`, or place `/usr/local/cargo/bin` before `/home/ubuntu/.local/share/solana/install/active_release/bin` in your PATH.
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running unittests src/lib.rs (/agent/repos/tmp-865774c018f7f356/target/debug/build/nft-staking-core/ec05399730a716ea/out/nft_staking_core-ec05399730a716ea)
+Deploying cluster: http://127.0.0.1:8899
+Upgrade authority: /home/ubuntu/.config/solana/id.json
+Deploying program "nft_staking_core"...
+Program path: /agent/repos/tmp-865774c018f7f356/target/deploy/nft_staking_core.so...
+Program Id: 7ttb8iGyVKsqEG8kGJFuMv6UUBzZkFPdFrU8KctXkfed
+
+Signature: 3JPxGfwLMRRXQzMyrG8FMsAzN1B5bgJetqHwm2WfJotGGJGGugVjoHdGzs2bkBcMu8kk6Y38XXRUsz2BfV3eRLJo
+
+Deploy success
+
+Found a 'test' script in the Anchor.toml. Running it as a test suite!
+
+Running test suite: "/agent/repos/tmp-865774c018f7f356/Anchor.toml"
+
+yarn run v1.22.22
+$ /agent/repos/tmp-865774c018f7f356/node_modules/.bin/ts-mocha -p ./tsconfig.json -t 1000000 'tests/**/*.ts'
+(node:47107) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/tmp-865774c018f7f356/tests/nft-staking-core.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/tmp-865774c018f7f356/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+  nft-staking-core
+✓ Created collection
+    ✔ Create a collection (142ms)
+✓ Minted NFT
+    ✔ Mint an NFT (417ms)
+✓ Initialized config
+    ✔ Initialize stake config (417ms)
+    1) Stake an NFT - increments collection counter
+    2) Unstake an NFT - decrements collection counter
+    3) Mint and stake second NFT for claim_rewards test
+    4) Claim rewards without unstaking - NFT stays staked and frozen
+    5) Mint and stake third NFT for burn test
+    6) Burn staked NFT - NFT destroyed, counter decremented
+
+
+  3 passing (2s)
+  6 failing
+
+  1) nft-staking-core
+       Stake an NFT - increments collection counter:
+     Simulation failed. 
+Message: Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1. 
+Logs: 
+[
+  "Program 11111111111111111111111111111111 success",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d consumed 11944 of 168679 compute units",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d success",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d invoke [2]",
+  "Program log: Instruction: AddPlugin",
+  "Program log: Error: Custom program error: 0x1",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d consumed 3896 of 152529 compute units",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d failed: custom program error: 0x1",
+  "Program 7ttb8iGyVKsqEG8kGJFuMv6UUBzZkFPdFrU8KctXkfed consumed 51367 of 200000 compute units",
+  "Program 7ttb8iGyVKsqEG8kGJFuMv6UUBzZkFPdFrU8KctXkfed failed: custom program error: 0x1"
+]. 
+Catch the `SendTransactionError` and call `getLogs()` on it for full details.
+  
+
+  2) nft-staking-core
+       Unstake an NFT - decrements collection counter:
+     Error: AnchorError occurred. Error Code: NotStaked. Error Number: 6003. Error Message: NFT not staked.
+      at Function.parse (node_modules/@coral-xyz/anchor/src/error.ts:136:14)
+      at translateError (node_modules/@coral-xyz/anchor/src/error.ts:277:35)
+      at MethodsBuilder.rpc [as _rpcFn] (node_modules/@coral-xyz/anchor/src/program/namespace/rpc.ts:35:29)
+      at processTicksAndRejections (node:internal/process/task_queues:103:5)
+
+  3) nft-staking-core
+       Mint and stake second NFT for claim_rewards test:
+     Simulation failed. 
+Message: Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1. 
+Logs: 
+[
+  "Program 11111111111111111111111111111111 success",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d consumed 12003 of 168578 compute units",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d success",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d invoke [2]",
+  "Program log: Instruction: AddPlugin",
+  "Program log: Error: Custom program error: 0x1",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d consumed 3896 of 152369 compute units",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d failed: custom program error: 0x1",
+  "Program 7ttb8iGyVKsqEG8kGJFuMv6UUBzZkFPdFrU8KctXkfed consumed 51527 of 200000 compute units",
+  "Program 7ttb8iGyVKsqEG8kGJFuMv6UUBzZkFPdFrU8KctXkfed failed: custom program error: 0x1"
+]. 
+Catch the `SendTransactionError` and call `getLogs()` on it for full details.
+  
+
+  4) nft-staking-core
+       Claim rewards without unstaking - NFT stays staked and frozen:
+     SolanaJSONRPCError: failed to get token account balance: Invalid param: could not find account
+      at Connection.getTokenAccountBalance (node_modules/@coral-xyz/anchor/node_modules/@solana/web3.js/src/connection.ts:3437:13)
+      at processTicksAndRejections (node:internal/process/task_queues:103:5)
+
+  5) nft-staking-core
+       Mint and stake third NFT for burn test:
+     Simulation failed. 
+Message: Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1. 
+Logs: 
+[
+  "Program 11111111111111111111111111111111 success",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d consumed 12003 of 168578 compute units",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d success",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d invoke [2]",
+  "Program log: Instruction: AddPlugin",
+  "Program log: Error: Custom program error: 0x1",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d consumed 3896 of 152369 compute units",
+  "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d failed: custom program error: 0x1",
+  "Program 7ttb8iGyVKsqEG8kGJFuMv6UUBzZkFPdFrU8KctXkfed consumed 51527 of 200000 compute units",
+  "Program 7ttb8iGyVKsqEG8kGJFuMv6UUBzZkFPdFrU8KctXkfed failed: custom program error: 0x1"
+]. 
+Catch the `SendTransactionError` and call `getLogs()` on it for full details.
+  
+
+  6) nft-staking-core
+       Burn staked NFT - NFT destroyed, counter decremented:
+     SolanaJSONRPCError: failed to get token account balance: Invalid param: could not find account
+      at Connection.getTokenAccountBalance (node_modules/@coral-xyz/anchor/node_modules/@solana/web3.js/src/connection.ts:3437:13)
+      at processTicksAndRejections (node:internal/process/task_queues:103:5)
+
+
+
+error Command failed with exit code 6.
+info Visit https://yarnpkg.com/en/docs/cli/run for documentation about this command.
