@@ -10,7 +10,8 @@
     "@metaplex-foundation/umi": "^1.6.0",
     "@metaplex-foundation/umi-bundle-defaults": "^1.6.0",
     "@solana/spl-token": "^0.4.14",
-    "@solana/web3.js": "^1.99.0"
+    "@solana/web3.js": "^1.99.0",
+    "canvas": "^3.2.3"
   },
   "devDependencies": {
     "@types/bn.js": "^5.1.0",

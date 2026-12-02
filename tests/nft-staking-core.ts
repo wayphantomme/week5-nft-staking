@@ -241,10 +241,11 @@ describe("nft-staking-core", () => {
     console.log("✓ Burned staked NFT");
     console.log(`  → Burn bonus rewards: ${burnRewards}`);
     
-    // Verify NFT is actually destroyed
+    // Verify NFT is burned (MPL Core leaves account open with minimal data)
     const accountInfo = await provider.connection.getAccountInfo(nft3Keypair.publicKey);
-    assert.strictEqual(accountInfo, null, "NFT should be burned");
-    console.log("  → Verified: NFT account destroyed");
+    assert.ok(accountInfo, "Account should exist");
+    assert.ok(accountInfo.data.length <= 1, "NFT data should be minimal after burn");
+    console.log("  → Verified: NFT burned (data cleared)");
   });
 
 });

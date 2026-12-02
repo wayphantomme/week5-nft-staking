@@ -9,72 +9,6 @@ use mpl_core::{
 use crate::state::Config;
 use crate::errors::StakingError;
 
-fn increment_collection_total_staked<'info>(
-    collection: &UncheckedAccount<'info>,
-    update_authority: &UncheckedAccount<'info>,
-    payer: &Signer<'info>,
-    system_program: &Program<'info, System>,
-    mpl_core_program: &UncheckedAccount<'info>,
-    signer_seeds: &[&[u8]]
-) -> Result<()> {
-    // Fetch current collection attributes
-    match fetch_plugin::<BaseCollectionV1, Attributes>(&collection.to_account_info(), PluginType::Attributes) {
-        Err(_) => {
-            // No attributes on collection yet, add "total_staked" = "1"
-            AddPluginV1CpiBuilder::new(&mpl_core_program.to_account_info())
-                .asset(&collection.to_account_info())
-                .payer(&payer.to_account_info())
-                .authority(Some(&update_authority.to_account_info()))
-                .system_program(&system_program.to_account_info())
-                .plugin(Plugin::Attributes(
-                    Attributes { 
-                        attribute_list: vec![
-                            Attribute { 
-                                key: "total_staked".to_string(), 
-                                value: "1".to_string() 
-                            },
-                        ] 
-                    }
-                ))
-                .init_authority(PluginAuthority::UpdateAuthority)
-                .invoke_signed(&[signer_seeds])?;
-        }
-        Ok((_, fetched_attributes, _)) => {
-            // Update existing attributes
-            let mut attribute_list: Vec<Attribute> = Vec::new();
-            let mut found_total_staked = false;
-            
-            for attribute in fetched_attributes.attribute_list {
-                if attribute.key == "total_staked" {
-                    let current_count: u64 = attribute.value.parse().unwrap_or(0);
-                    attribute_list.push(Attribute { 
-                        key: "total_staked".to_string(), 
-                        value: (current_count + 1).to_string() 
-                    });
-                    found_total_staked = true;
-                } else {
-                    attribute_list.push(attribute);
-                }
-            }
-            
-            if !found_total_staked {
-                attribute_list.push(Attribute { 
-                    key: "total_staked".to_string(), 
-                    value: "1".to_string() 
-                });
-            }
-            
-            UpdatePluginV1CpiBuilder::new(&mpl_core_program.to_account_info())
-                .asset(&collection.to_account_info())
-                .payer(&payer.to_account_info())
-                .authority(Some(&update_authority.to_account_info()))
-                .system_program(&system_program.to_account_info())
-                .plugin(Plugin::Attributes( Attributes { attribute_list }))
-                .invoke_signed(&[signer_seeds])?;
-        }
-    }
-    Ok(())
-}
 
 #[derive(Accounts)]
 pub struct Stake<'info> {
@@ -87,6 +21,7 @@ pub struct Stake<'info> {
     )]
     pub update_authority: UncheckedAccount<'info>,
     #[account(
+        mut,
         seeds = [b"config", collection.key().as_ref()],
         bump = config.config_bump
     )]
@@ -104,6 +39,7 @@ pub struct Stake<'info> {
 }
 impl<'info> Stake<'info> {
     pub fn stake(&mut self, bumps: &StakeBumps) -> Result<()> {
+        msg!("Starting stake operation");
         
         // Verify NFT owner and update authority
         let base_asset = BaseAssetV1::try_from(&self.nft.to_account_info())?;
@@ -127,6 +63,7 @@ impl<'info> Stake<'info> {
         match fetch_plugin::<BaseAssetV1, Attributes>(&self.nft.to_account_info(), PluginType::Attributes) {
             Err(_) => {
                 // Add the attribute plugin to the NFT if it doesn't have it yet ('staked' and 'staked_at' attributes)
+                msg!("CPI: AddPlugin Attributes on NFT");
                 AddPluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
                     .asset(&self.nft.to_account_info())
                     .collection(Some(&self.collection.to_account_info()))
@@ -186,6 +123,7 @@ impl<'info> Stake<'info> {
                         value: current_time.to_string() 
                     });
                 }
+                msg!("CPI: UpdatePlugin Attributes on NFT");
                 UpdatePluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
                     .asset(&self.nft.to_account_info())
                     .collection(Some(&self.collection.to_account_info()))
@@ -201,6 +139,7 @@ impl<'info> Stake<'info> {
         match fetch_plugin::<BaseAssetV1, FreezeDelegate>(&self.nft.to_account_info(), PluginType::FreezeDelegate) {
             Err(_) => {
                 // First time staking — add FreezeDelegate plugin
+                msg!("CPI: AddPlugin FreezeDelegate on NFT");
                 AddPluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
                     .asset(&self.nft.to_account_info())
                     .collection(Some(&self.collection.to_account_info()))
@@ -213,6 +152,7 @@ impl<'info> Stake<'info> {
             }
             Ok(_) => {
                 // Re-staking — FreezeDelegate exists from a previous unstake, just re-freeze
+                msg!("CPI: UpdatePlugin FreezeDelegate on NFT");
                 UpdatePluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
                     .asset(&self.nft.to_account_info())
                     .collection(Some(&self.collection.to_account_info()))
@@ -224,15 +164,9 @@ impl<'info> Stake<'info> {
             }
         }
 
-        // Increment collection total_staked counter
-        increment_collection_total_staked(
-            &self.collection,
-            &self.update_authority,
-            &self.user,
-            &self.system_program,
-            &self.mpl_core_program,
-            signer_seeds
-        )?;
+        // Increment total_staked counter in config
+        self.config.total_staked = self.config.total_staked.checked_add(1)
+            .ok_or(StakingError::Overflow)?;
 
         Ok(())
     }

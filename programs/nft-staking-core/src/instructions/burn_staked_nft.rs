@@ -4,8 +4,8 @@ use mpl_core::{
     ID as MPL_CORE_ID,
     accounts::{BaseAssetV1, BaseCollectionV1}, 
     fetch_plugin,
-    instructions::{BurnV1CpiBuilder, AddPluginV1CpiBuilder, UpdatePluginV1CpiBuilder},
-    types::{Attribute, Attributes, BurnDelegate, Plugin, PluginAuthority, PluginType, UpdateAuthority}
+    instructions::{BurnV1CpiBuilder, RemovePluginV1CpiBuilder, UpdatePluginV1CpiBuilder},
+    types::{Attributes, FreezeDelegate, Plugin, PluginType, UpdateAuthority}
 };
 use crate::state::Config;
 use crate::errors::StakingError;
@@ -13,46 +13,6 @@ use crate::errors::StakingError;
 const SECONDS_PER_DAY: i64 = 86400;
 const BURN_BONUS_MULTIPLIER: u64 = 10;
 
-fn decrement_collection_total_staked<'info>(
-    collection: &UncheckedAccount<'info>,
-    update_authority: &UncheckedAccount<'info>,
-    payer: &Signer<'info>,
-    system_program: &Program<'info, System>,
-    mpl_core_program: &UncheckedAccount<'info>,
-    signer_seeds: &[&[u8]]
-) -> Result<()> {
-    match fetch_plugin::<BaseCollectionV1, Attributes>(&collection.to_account_info(), PluginType::Attributes) {
-        Err(_) => {
-            Ok(())
-        }
-        Ok((_, fetched_attributes, _)) => {
-            let mut attribute_list: Vec<Attribute> = Vec::new();
-            
-            for attribute in fetched_attributes.attribute_list {
-                if attribute.key == "total_staked" {
-                    let current_count: u64 = attribute.value.parse().unwrap_or(0);
-                    let new_count = if current_count > 0 { current_count - 1 } else { 0 };
-                    attribute_list.push(Attribute { 
-                        key: "total_staked".to_string(), 
-                        value: new_count.to_string() 
-                    });
-                } else {
-                    attribute_list.push(attribute);
-                }
-            }
-            
-            UpdatePluginV1CpiBuilder::new(&mpl_core_program.to_account_info())
-                .asset(&collection.to_account_info())
-                .payer(&payer.to_account_info())
-                .authority(Some(&update_authority.to_account_info()))
-                .system_program(&system_program.to_account_info())
-                .plugin(Plugin::Attributes( Attributes { attribute_list }))
-                .invoke_signed(&[signer_seeds])?;
-            
-            Ok(())
-        }
-    }
-}
 
 #[derive(Accounts)]
 pub struct BurnStakedNft<'info> {
@@ -65,6 +25,7 @@ pub struct BurnStakedNft<'info> {
     )]
     pub update_authority: UncheckedAccount<'info>,
     #[account(
+        mut,
         seeds = [b"config", collection.key().as_ref()],
         bump = config.config_bump
     )]
@@ -157,7 +118,10 @@ impl<'info> BurnStakedNft<'info> {
             .checked_div(SECONDS_PER_DAY)
             .ok_or(StakingError::InvalidTimestamp)?;
 
-        require!(staked_time_days > 0, StakingError::FreezePeriodNotElapsed);
+        // Only check freeze period if it's configured
+        if self.config.freeze_period > 0 {
+            require!(staked_time_days > 0, StakingError::FreezePeriodNotElapsed);
+        }
 
         // Calculate burn bonus rewards (10x the normal rewards)
         let base_amount = (staked_time_days as u64)
@@ -186,44 +150,28 @@ impl<'info> BurnStakedNft<'info> {
         let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, config_signer_seeds);
         mint_to_checked(cpi_ctx, burn_bonus_amount, self.rewards_mint.decimals)?;
 
-        // Add BurnDelegate plugin if it doesn't exist, then burn the NFT
-        // Check if BurnDelegate plugin exists
-        match fetch_plugin::<BaseAssetV1, BurnDelegate>(&self.nft.to_account_info(), PluginType::BurnDelegate) {
-            Err(_) => {
-                // Add BurnDelegate plugin first
-                AddPluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
-                    .asset(&self.nft.to_account_info())
-                    .collection(Some(&self.collection.to_account_info()))
-                    .payer(&self.user.to_account_info())
-                    .authority(Some(&self.update_authority.to_account_info()))
-                    .system_program(&self.system_program.to_account_info())
-                    .plugin(Plugin::BurnDelegate(BurnDelegate {}))
-                    .init_authority(PluginAuthority::UpdateAuthority)
-                    .invoke_signed(&[signer_seeds])?;
-            }
-            Ok(_) => {
-                // BurnDelegate already exists, no need to add
-            }
-        }
-
-        // Burn the NFT using BurnDelegate
-        BurnV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
+        // Unfreeze the NFT
+        UpdatePluginV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
             .asset(&self.nft.to_account_info())
             .collection(Some(&self.collection.to_account_info()))
             .payer(&self.user.to_account_info())
             .authority(Some(&self.update_authority.to_account_info()))
-            .system_program(Some(&self.system_program.to_account_info()))
+            .system_program(&self.system_program.to_account_info())
+            .plugin(Plugin::FreezeDelegate(FreezeDelegate { frozen: false }))
             .invoke_signed(&[signer_seeds])?;
+
+        // Burn the NFT - user is the owner so they can burn
+        BurnV1CpiBuilder::new(&self.mpl_core_program.to_account_info())
+            .asset(&self.nft.to_account_info())
+            .collection(Some(&self.collection.to_account_info()))
+            .payer(&self.user.to_account_info())
+            .authority(Some(&self.user.to_account_info()))
+            .system_program(Some(&self.system_program.to_account_info()))
+            .invoke()?;
         
         // Decrement collection total_staked counter since NFT is burned
-        decrement_collection_total_staked(
-            &self.collection,
-            &self.update_authority,
-            &self.user,
-            &self.system_program,
-            &self.mpl_core_program,
-            signer_seeds
-        )?;
+        // Decrement total_staked counter in config
+        self.config.total_staked = self.config.total_staked.saturating_sub(1);
         
         Ok(())
     }

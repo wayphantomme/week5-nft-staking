@@ -106,7 +106,10 @@ impl<'info> ClaimRewards<'info> {
             .checked_div(SECONDS_PER_DAY)
             .ok_or(StakingError::InvalidTimestamp)?;
 
-        require!(staked_time_days > 0, StakingError::FreezePeriodNotElapsed);
+        // Only check freeze period if it's configured
+        if self.config.freeze_period > 0 {
+            require!(staked_time_days > 0, StakingError::FreezePeriodNotElapsed);
+        }
 
         // Calculate rewards to mint
         let amount = (staked_time_days as u64)

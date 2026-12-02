@@ -46,7 +46,9 @@ impl InitConfig<'_> {
             points_per_stake, 
             freeze_period, 
             rewards_bump: bumps.rewards_mint, 
-            config_bump: bumps.config });
+            config_bump: bumps.config,
+            total_staked: 0,
+        });
         Ok(())
     }
 }
