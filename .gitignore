@@ -7,12 +7,9 @@ test-ledger
 .yarn
 /.surfpool/logs
 /runbooks/deployment
-*.json
-!tsconfig.json
-!package.json
-!Cargo.lock
-.env
-.env.*
 id.json
+**/id.json
 keypair.json
 *.key
+.env
+.env.*
