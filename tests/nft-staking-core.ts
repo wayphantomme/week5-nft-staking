@@ -11,7 +11,7 @@ const FREEZE_PERIOD_IN_DAYS = 7;
 
 /**
  * Helper function to advance time with surfnet_timeTravel RPC method
- * Reads Surfpool's current clock before jumping
+ * Reads Surfpool's current clock before jumping, waits for new slots after
  */
 async function advanceTime(connection: anchor.web3.Connection, seconds: number): Promise<void> {
   // Get current slot and its blockTime from Surfpool
@@ -43,11 +43,32 @@ async function advanceTime(connection: anchor.web3.Connection, seconds: number):
   }
   
   console.log(`    ⏰ Jumped ${seconds / 86400} days (${seconds}s): ${currentTimeMs} → ${newTimeMs}`);
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  
+  // Wait for new slots to be produced so blockhashes are fresh
+  // After time jump, old blockhashes are expired
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  
+  // Ensure a new slot has been produced by polling
+  const startSlot = await connection.getSlot("confirmed");
+  for (let i = 0; i < 10; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const newSlot = await connection.getSlot("confirmed");
+    if (newSlot > startSlot) {
+      console.log(`    ✓ New slots produced (${startSlot} → ${newSlot})`);
+      break;
+    }
+  }
+  
+  // Get fresh blockhash to ensure it's valid
+  await connection.getLatestBlockhash("confirmed");
 }
 
 describe("nft-staking-core", () => {
   const provider = anchor.AnchorProvider.env();
+  // Set larger timeout for Surfpool after time jumps (blockhash refresh needed)
+  provider.opts.skipPreflight = false;
+  provider.opts.commitment = "confirmed";
+  provider.opts.preflightCommitment = "confirmed";
   anchor.setProvider(provider);
 
   const program = anchor.workspace.nftStakingCore as Program<NftStakingCore>;
